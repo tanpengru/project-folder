@@ -635,9 +635,36 @@ def extract_ws_snapshot(blob, filename, tranche, year):
 def ws_snapshot_cached(blob, filename, tranche, year):
     return extract_ws_snapshot(blob,filename,tranche,year)
 
+
+def apply_theme():
+    st.markdown("""<style>
+    .block-container {max-width: 1500px; padding-top: 2rem; padding-bottom: 3rem;}
+    [data-testid="stMetric"] {border:1px solid rgba(128,128,128,.25); border-radius:12px; padding:16px; min-height:110px;}
+    [data-testid="stMetricValue"] {font-size:clamp(1.25rem,2.1vw,2rem);}
+    [data-testid="stSidebar"] {border-right:1px solid rgba(128,128,128,.2);}
+    [data-testid="stExpander"] {border-radius:10px;}
+    .pai-banner {background:#142b46;color:white;padding:22px 26px;border-radius:14px;margin-bottom:20px;}
+    .pai-banner h1 {color:white;font-size:2rem;margin:0;padding:0;}
+    .pai-banner p {color:#c4d5e7;margin:5px 0 0;font-size:.85rem;letter-spacing:.05em;}
+    </style><div class="pai-banner"><h1>Plans AI</h1><p>STRATEGIC PLANNING &amp; FINANCIAL INTELLIGENCE</p></div>""",unsafe_allow_html=True)
+
+def polish_chart(fig, unit):
+    fig.update_layout(font=dict(family='Arial, sans-serif',size=13),height=420,
+        margin=dict(l=20,r=20,t=65,b=35),legend=dict(orientation='h',y=1.04,x=0),
+        hovermode='closest',yaxis_title=unit,plot_bgcolor='rgba(0,0,0,0)',paper_bgcolor='rgba(0,0,0,0)')
+    fig.update_xaxes(showgrid=False,automargin=True)
+    fig.update_yaxes(gridcolor='rgba(128,128,128,.18)',automargin=True,zeroline=False)
+    return fig
+
+def reset_dashboard():
+    for k in list(st.session_state):
+        if k.startswith(('dash_','trend_','cmp_','overview_ws_','detail_ws_','drill_','pai_pick_')):
+            del st.session_state[k]
+
 def ws_trends(periods, lookup, scale, unit, key):
     import plotly.graph_objects as go
     st.subheader('White Space allocation trends')
+    st.caption('Track cumulative funding transferred to DHs and the remaining central reserve.')
     rows=[]; totals=[]
     with connect() as c:
         for r in periods.itertuples():
@@ -656,8 +683,9 @@ def ws_trends(periods, lookup, scale, unit, key):
     fig=go.Figure(); x=t.Period.tolist()
     def trace(name,values):
         y=[float(v) if pd.notna(v) else None for v in values]
-        if mode=='Line': fig.add_scatter(x=x,y=y,name=name,mode='lines+markers',connectgaps=False)
-        else: fig.add_bar(x=x,y=y,name=name)
+        color={'Cumulative WS allocated to DHs':'#d97706','Central WS remaining':'#64748b','Adjusted WS pool':'#2563eb'}.get(name)
+        if mode=='Line': fig.add_scatter(x=x,y=y,name=name,mode='lines+markers',connectgaps=False,line=dict(color=color,width=3),marker=dict(size=8))
+        else: fig.add_bar(x=x,y=y,name=name,marker_color=color)
     for g in scope:
         if g=='Overall':
             for k in indicators:
@@ -666,7 +694,7 @@ def ws_trends(periods, lookup, scale, unit, key):
             vals=pd.to_numeric(d[d.DH==g].set_index('Period').Amount.reindex(x),errors='coerce')
             trace(g,vals/scale if basis=='Amount' else 100*vals.to_numpy()/t.Pool.where(t.Pool>0).to_numpy())
     fig.update_layout(height=380,barmode='group',legend=dict(orientation='h',y=1.15),yaxis_title=unit if basis=='Amount' else '% of reported adjusted WS pool',margin=dict(l=15,r=15,t=30,b=15))
-    st.plotly_chart(fig,use_container_width=True,key=key+'chart')
+    st.plotly_chart(polish_chart(fig,unit if basis=='Amount' else '% of reported adjusted WS pool'),use_container_width=True,key=key+'chart',config={'displaylogo':False,'toImageButtonOptions':{'filename':'pai_white_space','scale':2}})
     st.caption('WS used means cumulative allocation to DHs, not cashflow. Missing allocations or pool values remain gaps. Percentage uses the reported adjusted pool; no reserve-balance subtraction or double counting.')
     if not d.empty:
         period=st.selectbox('WS distribution reporting period',x,index=len(x)-1,key=key+'period') if x else None
@@ -674,14 +702,19 @@ def ws_trends(periods, lookup, scale, unit, key):
         if not dd.empty:
             dd['Share of reported DH allocations (%)']=100*dd.Amount/dd.Amount.sum() if dd.Amount.notna().all() and dd.Amount.sum()>0 else np.nan
             dd[unit]=dd.Amount/scale
-            st.dataframe(dd[['DH',unit,'Share of reported DH allocations (%)']],hide_index=True)
+            st.markdown('**Distribution by DH**')
+            dist=px.bar(dd.sort_values(unit),x=unit,y='DH',orientation='h',hover_data=['Share of reported DH allocations (%)'],color_discrete_sequence=['#d97706'])
+            polish_chart(dist,'DH'); dist.update_layout(xaxis_title=unit,height=max(280,45*len(dd)+100))
+            st.plotly_chart(dist,use_container_width=True,key=key+'distribution',config={'displaylogo':False})
+            st.dataframe(dd[['DH',unit,'Share of reported DH allocations (%)']],hide_index=True,column_config={unit:st.column_config.NumberColumn(format='%.2f'),'Share of reported DH allocations (%)':st.column_config.NumberColumn(format='%.1f%%')})
     with st.expander('WS source data and export'):
         st.dataframe(t,hide_index=True); st.dataframe(d,hide_index=True)
         st.download_button('Export WS allocations (SGD million)',d.to_csv(index=False),'ws_allocations.csv',key=key+'export')
 
 def dashboard():
     import plotly.graph_objects as go
-    st.header('RIE Analytics')
+    st.header('RIE Financial Intelligence')
+    st.caption('Executive overview · Historical trends · Cross-tranche benchmarking')
     df=financial_data(); snap=read_table('snapshots')
     if df.empty:
         st.info('No validated financial snapshots. Upload a workbook in RIE Financial Database (Tab 4).'); return
@@ -690,14 +723,20 @@ def dashboard():
     palette=dict(zip(METRICS,['#2563eb','#0891b2','#8b5cf6','#059669']))
     snap=snap.sort_values(['tranche','year','half','report_date'])
     lookup={r.id:f'{r.tranche} · Y{r.year}{r.half} · {r.report_date}' for r in snap.itertuples()}
+    view,reset=st.columns([4,1])
+    analyst=view.radio('Workspace',['Executive','Analyst'],horizontal=True,key='dash_view')=='Analyst'
+    reset.button('Reset filters',on_click=reset_dashboard,use_container_width=True)
     c1,c2,c3=st.columns(3)
     tr=c1.selectbox('RIE tranche',sorted(df.tranche.unique()),key='dash_tr')
     t=df[df.tranche==tr]; periods=snap[snap.tranche==tr]; opts=periods.id.tolist()
+    pending=st.session_state.pop('pai_pick_pending',None)
+    if pending in opts: st.session_state['dash_period_'+tr]=pending
     sid=c2.selectbox('Reporting period',opts,index=len(opts)-1,format_func=lookup.get,key='dash_period_'+tr)
     scale=1000 if c3.radio('Currency',['S$B','S$M'],horizontal=True,key='dash_unit')=='S$B' else 1
     unit='S$B' if scale==1000 else 'S$M'
     groups=sorted(t.comparable.dropna().unique()); group=st.selectbox('Domain / Horizontal',['Overall']+groups,key='dash_group_'+tr)
-    complete=st.checkbox('Complete data only',key='dash_complete',value=False)
+    complete=st.checkbox('Complete data only',key='dash_complete',value=False,help='Exclude known partial financial subtotals. Missing values are never treated as zero.')
+    st.caption('Snapshot filters apply to headline metrics; trend and benchmark charts have their own scope controls.')
     def select(s, g=group):
         p=df[df.snapshot_id==s]; return p if g=='Overall' else p[p.comparable==g]
     def value(p,k):
@@ -709,16 +748,16 @@ def dashboard():
         v=value(p,k); return money(v,scale)+(' *' if pd.notna(v) and flagged(p,k) else '')
     def plot(fig,key,ylab):
         fig.update_layout(height=380,margin=dict(l=15,r=15,t=25,b=15),legend=dict(orientation='h',y=1.12),yaxis_title=ylab,hovermode='closest')
-        st.plotly_chart(fig,use_container_width=True,key=key)
+        return st.plotly_chart(polish_chart(fig,ylab),use_container_width=True,key=key,config={'displaylogo':False,'toImageButtonOptions':{'filename':key,'scale':2}},**({'on_select':'rerun','selection_mode':'points'} if key=='trend_chart' else {}))
     current=select(sid); sr=periods[periods.id==sid].iloc[0]
-    overview,compare,ws=st.tabs(['Overview','Compare','White Space'])
+    overview,compare,ws=st.tabs(['Overview','Benchmark','White Space'])
     with overview:
         previous=periods[(periods.year==sr.year-1)&(periods.half==sr.half)]
         prior=select(previous.iloc[-1].id) if not previous.empty else df.iloc[:0]
         for col,k in zip(st.columns(4),METRICS):
             v=value(current,k); old=value(prior,k); change=ratio(v-old,old)
             delta=f'{change:+.1f}% YoY' if pd.notna(change) and not flagged(current,k) and not flagged(prior,k) else None
-            col.metric(LABELS[k],display(current,k),delta=delta,delta_color='off')
+            col.metric(LABELS[k],display(current,k),delta=delta,delta_color='off',help={'allocation':'Revised DH budget, excluding central White Space.','approved':'Approved FI funding as reported or qualified proxy.','commitment':'Reported financial commitments.','cashflow':'Cumulative actual disbursements.'}[k])
             r=ratio(v,value(current,'allocation'))
             if k!='allocation' and pd.notna(r): col.caption(f'{r:.1f}% of allocation'+(' *' if flagged(current,k) else ''))
         for col,title,k1,k2 in zip(st.columns(3),['Unallocated to FIs','Uncommitted allocation','Outstanding commitment'],['allocation','allocation','commitment'],['approved','commitment','cashflow']):
@@ -744,18 +783,26 @@ def dashboard():
                 else: fig.add_trace(go.Bar(**args,marker=dict(color=palette[k],opacity=[.45 if f else 1 for f in flags],pattern=dict(shape=['','/','x','.'][trend_groups.index(g)%4]))))
         if not trend_opts or not trend_groups or not metrics: st.info('Select a scope, indicator and available reporting frequency.')
         else:
-            fig.update_layout(barmode='group'); plot(fig,'trend_chart',unit if basis=='Amount' else '% of allocation')
+            fig.update_layout(barmode='group'); event=plot(fig,'trend_chart',unit if basis=='Amount' else '% of allocation')
+            points=event.selection.points
+            if points:
+                picked=points[0].get('x'); picked_id=next((i for i in trend_opts if lookup[i]==picked),None)
+                if picked_id is not None:
+                    st.caption('Selected chart period: '+lookup[picked_id])
+                    if st.button('Open selected period',key='pai_pick_open'):
+                        st.session_state['pai_pick_pending']=picked_id; st.rerun()
         ws_trends(periods,lookup,scale,unit,'overview_ws_')
-        breakdown=df[df.snapshot_id==sid]
-        drill=st.selectbox('Drill down into DH',['All selected DHs']+sorted(breakdown.comparable.unique()),key='drill_'+sid)
-        drill_rows=current if drill=='All selected DHs' else breakdown[breakdown.comparable==drill]
-        fi=read_table('initiatives'); fi=fi[(fi.snapshot_id==sid)&fi.dh_id.isin(drill_rows.dh_id)]
-        with st.expander('FI-level financial records',expanded=False):
-            st.dataframe(fi.drop(columns='snapshot_id'),hide_index=True,use_container_width=True)
-            st.download_button('Export FI records (SGD million)',fi.to_csv(index=False),'fi_records.csv',key='fi_export')
-        with st.expander('Underlying data and validation'):
-            st.dataframe(pd.DataFrame(history),hide_index=True); st.dataframe(current[['dh_name',*METRICS,'partial']],hide_index=True)
-            st.download_button('Export historical data (SGD million)',pd.DataFrame(history).to_csv(index=False),'rie_history.csv',key='dash_export')
+        if analyst:
+            breakdown=df[df.snapshot_id==sid]
+            drill=st.selectbox('Drill down into DH',['All selected DHs']+sorted(breakdown.comparable.unique()),key='drill_'+sid)
+            drill_rows=current if drill=='All selected DHs' else breakdown[breakdown.comparable==drill]
+            fi=read_table('initiatives'); fi=fi[(fi.snapshot_id==sid)&fi.dh_id.isin(drill_rows.dh_id)]
+            with st.expander('FI-level financial records',expanded=False):
+                st.dataframe(fi.drop(columns='snapshot_id'),hide_index=True,use_container_width=True)
+                st.download_button('Export FI records (SGD million)',fi.to_csv(index=False),'fi_records.csv',key='fi_export')
+            with st.expander('Underlying data and validation'):
+                st.dataframe(pd.DataFrame(history),hide_index=True); st.dataframe(current[['dh_name',*METRICS,'partial']],hide_index=True)
+                st.download_button('Export historical data (SGD million)',pd.DataFrame(history).to_csv(index=False),'rie_history.csv',key='dash_export')
     with compare:
         st.subheader('Cross-tranche benchmarking')
         method=st.radio('Comparison mode',['Equivalent reporting stage','Any two reporting periods'],horizontal=True,key='cmp_method')
@@ -796,7 +843,8 @@ def dashboard():
                     fig.add_bar(name=label,x=x,y=ys,marker_color=color,customdata=quality,hovertemplate='%{y:,.2f}<br>%{customdata}<extra>%{fullData.name}</extra>')
             if result:
                 fig.update_layout(barmode='group'); plot(fig,'compare_chart',unit if basis=='Absolute amount' else '%')
-                st.dataframe(pd.DataFrame(result),hide_index=True,use_container_width=True)
+                with st.expander('Benchmark figures and export',expanded=analyst):
+                    st.dataframe(pd.DataFrame(result),hide_index=True,use_container_width=True,column_config={k:st.column_config.NumberColumn(format='%.2f') for k in ['Change %','Base % of allocation','Comparison % of allocation','Difference (pp)']})
                 st.download_button('Export benchmark',pd.DataFrame(result).to_csv(index=False),'rie_benchmark.csv',key='cmp_export')
             else: st.info('Select indicators and a comparable DH scope.')
             st.caption('Percentage utilisation = indicator / revised DH allocation. Percentage change = (comparison − base) / base. Percentage-point differences compare utilisation rates. Missing or partial data suppresses variance; zero base suppresses percentage change. Overall includes all reported DHs, excluding central White Space.')
@@ -856,6 +904,7 @@ def search_sources(query,scope,limit):
 
 def ai_search():
     st.header('AI Search')
+    st.caption('Find evidence across your document and financial repositories.')
     scope=st.radio('Search sources',['All sources','Documents','Financial data'],horizontal=True)
     st.caption('Semantic retrieval runs locally. Optional AI synthesis sends retrieved passages and your question to the configured OpenAI API.')
     allow=st.checkbox('Authorise external AI synthesis for this query',value=False)
@@ -890,7 +939,7 @@ def clear_results():
     embed_texts.clear(); cached_text.clear()
 
 def documents():
-    st.header('Document repository'); st.caption('PDF and DOCX only. These documents never feed the financial dashboard.')
+    st.header('Document Repository'); st.caption('PDF and DOCX only. These documents never feed the financial dashboard.')
     with st.form('doc_upload',clear_on_submit=True):
         f=st.file_uploader('PDF or Word',type=['pdf','docx']); title=st.text_input('Title'); typ=st.text_input('Category'); keywords=st.text_input('Keywords'); description=st.text_area('Description'); source=st.text_input('Source'); submit=st.form_submit_button('Add document')
     if submit and f:
@@ -993,7 +1042,8 @@ def manual_parse(blob, key):
 
 
 def financial_repository():
-    st.header('RIE financial database')
+    st.header('RIE Financial Database')
+    st.markdown('**1. Upload → 2. Review metadata → 3. Validate → 4. Commit**')
     st.caption('Upload individual Excel files or ZIP archives. Review and commit each reporting snapshot separately.')
     uploads=st.file_uploader('Excel workbooks or ZIP',type=['xlsx','zip'],accept_multiple_files=True,key='rie_bulk')
     candidates={}
@@ -1066,8 +1116,9 @@ def financial_repository():
 if __name__=='__main__':
     st.set_page_config(page_title='Plans AI (PAI)',page_icon='📊',layout='wide')
     if not check_password(): st.stop()
-    st.title('Plans AI (PAI)'); st.caption('Strategic planning & financial intelligence')
+    apply_theme()
     init_db()
-    tabs=st.tabs(['RIE Dashboard','AI Search','Document Repository','RIE Financial Database'])
-    for tab,fn in zip(tabs,[dashboard,ai_search,documents,financial_repository]):
-        with tab: fn()
+    modules={'RIE Dashboard':dashboard,'AI Search':ai_search,'Document Repository':documents,'RIE Financial Database':financial_repository}
+    page=st.sidebar.radio('Workspace',list(modules),key='pai_navigation')
+    st.sidebar.caption('PAI 6.0 · Financial intelligence')
+    modules[page]()
