@@ -591,42 +591,139 @@ def money(v,scale=1):
     return 'N/A' if pd.isna(v) else f'S${v/scale:,.2f}'+('B' if scale==1000 else 'M')
 
 def dashboard():
-    st.header('RIE financial dashboard')
-    df=financial_data()
+    import plotly.graph_objects as go
+    st.header('RIE Analytics')
+    df=financial_data(); snap=read_table('snapshots')
     if df.empty:
-        st.info('No validated financial snapshots. Upload a workbook in Tab 4.'); return
+        st.info('No validated financial snapshots. Upload a workbook in RIE Financial Database (Tab 4).'); return
+    for k in METRICS+['initial']:
+        df[k]=pd.to_numeric(df[k],errors='coerce').replace([np.inf,-np.inf],np.nan)
+    palette=dict(zip(METRICS,['#2563eb','#0891b2','#8b5cf6','#059669']))
+    snap=snap.sort_values(['tranche','year','half','report_date'])
+    lookup={r.id:f'{r.tranche} · Y{r.year}{r.half} · {r.report_date}' for r in snap.itertuples()}
     c1,c2,c3=st.columns(3)
-    tr=c1.selectbox('Tranche',sorted(df.tranche.unique()),key='dash_tr')
-    t=df[df.tranche==tr].copy()
-    group=c2.selectbox('Comparable DH group',['Overall']+sorted(t.comparable.unique()),key='dash_group')
-    scale=1000 if c3.radio('Unit',['S$B','S$M'],horizontal=True,key='dash_unit')=='S$B' else 1
-    periods=t[['snapshot_id','report_date','year','half']].drop_duplicates().sort_values(['year','half','report_date'])
-    opts=periods.snapshot_id.tolist(); labels={r.snapshot_id:f'Y{r.year}{r.half} · {r.report_date}' for r in periods.itertuples()}
-    sid=st.selectbox('Reporting period',opts,index=len(opts)-1,format_func=labels.get,key='dash_period')
-    filtered=t if group=='Overall' else t[t.comparable==group]
-    current=filtered[filtered.snapshot_id==sid]; totals=aggregate(current)
-    for col,k in zip(st.columns(4),METRICS):
-        col.metric(LABELS[k],money(totals[k],scale)+(' *' if pd.notna(totals[k]) and partial_metric(current,k) else ''))
-    st.caption('* Partial reported subtotal; missing values are not zero. DH allocation excludes central White Space.')
-    trend=filtered.groupby(['year','half','report_date'],as_index=False)[METRICS].sum(min_count=1).sort_values(['year','half'])
-    trend['Period']='Y'+trend.year.astype(str)+trend.half+' · '+trend.report_date
-    long=trend.melt(id_vars='Period',value_vars=METRICS,var_name='Indicator',value_name='Amount'); long['Amount']/=scale; long['Indicator']=long.Indicator.map(LABELS)
-    fig=px.line(long,x='Period',y='Amount',color='Indicator',markers=True); fig.update_traces(connectgaps=False); st.plotly_chart(fig,use_container_width=True)
-    st.subheader('DH breakdown'); st.dataframe(current[['dh_name',*METRICS,'partial']],hide_index=True,use_container_width=True)
-    st.subheader('FI drill-down'); fi=read_table('initiatives'); st.dataframe(fi[(fi.snapshot_id==sid)&fi.dh_id.isin(current.dh_id)].drop(columns='snapshot_id'),hide_index=True)
-    st.subheader('White Space'); snap=read_table('snapshots'); sr=snap[snap.id==sid].iloc[0]; a,b=st.columns(2); a.metric('Official envelope',money(sr.envelope,scale)); b.metric('Central reserve remaining',money(sr.ws,scale))
-    st.plotly_chart(px.line(snap[snap.tranche==tr].sort_values('report_date'),x='report_date',y='ws',markers=True,labels={'ws':'Central reserve (S$M)'}),use_container_width=True)
-    st.subheader('Compare periods / tranches')
-    choices=snap.sort_values(['tranche','year','half']); lookup={r.id:f'{r.tranche} Y{r.year}{r.half} · {r.report_date}' for r in choices.itertuples()}; x,y=st.columns(2)
-    aa=x.selectbox('Base',list(lookup),format_func=lookup.get,key='cmp_a'); bb=y.selectbox('Comparison',list(lookup),index=len(lookup)-1,format_func=lookup.get,key='cmp_b')
-    result=[]
-    for k in METRICS:
-        p=df[df.snapshot_id==aa]; q=df[df.snapshot_id==bb]
-        if group!='Overall': p=p[p.comparable==group]; q=q[q.comparable==group]
-        av=aggregate(p)[k]; bv=aggregate(q)[k]; incomplete=partial_metric(p,k) or partial_metric(q,k)
-        result.append({'Indicator':LABELS[k],'Base':av,'Comparison':bv,'Variance':None if incomplete or pd.isna(av) or pd.isna(bv) else bv-av,'Partial':incomplete})
-    st.dataframe(pd.DataFrame(result),hide_index=True); st.caption('Comparison amounts in SGD million. Check equivalent reporting dates and DH mappings.')
-    st.download_button('Export filtered data',filtered.to_csv(index=False),'rie_filtered.csv',key='dash_export')
+    tr=c1.selectbox('RIE tranche',sorted(df.tranche.unique()),key='dash_tr')
+    t=df[df.tranche==tr]; periods=snap[snap.tranche==tr]; opts=periods.id.tolist()
+    sid=c2.selectbox('Reporting period',opts,index=len(opts)-1,format_func=lookup.get,key='dash_period_'+tr)
+    scale=1000 if c3.radio('Currency',['S$B','S$M'],horizontal=True,key='dash_unit')=='S$B' else 1
+    unit='S$B' if scale==1000 else 'S$M'
+    groups=sorted(t.comparable.dropna().unique()); group=st.selectbox('Domain / Horizontal',['Overall']+groups,key='dash_group_'+tr)
+    complete=st.checkbox('Complete data only',key='dash_complete',value=False)
+    def select(s, g=group):
+        p=df[df.snapshot_id==s]; return p if g=='Overall' else p[p.comparable==g]
+    def value(p,k):
+        if p.empty or (complete and partial_metric(p,k)): return np.nan
+        return p[k].sum(min_count=1)
+    def flagged(p,k): return not p.empty and partial_metric(p,k)
+    def ratio(a,b): return 100*a/b if pd.notna(a) and pd.notna(b) and b!=0 else np.nan
+    def display(p,k):
+        v=value(p,k); return money(v,scale)+(' *' if pd.notna(v) and flagged(p,k) else '')
+    def plot(fig,key,ylab):
+        fig.update_layout(height=380,margin=dict(l=15,r=15,t=25,b=15),legend=dict(orientation='h',y=1.12),yaxis_title=ylab,hovermode='closest')
+        st.plotly_chart(fig,use_container_width=True,key=key)
+    current=select(sid); sr=periods[periods.id==sid].iloc[0]
+    overview,compare,ws=st.tabs(['Overview','Compare','White Space'])
+    with overview:
+        previous=periods[(periods.year==sr.year-1)&(periods.half==sr.half)]
+        prior=select(previous.iloc[-1].id) if not previous.empty else df.iloc[:0]
+        for col,k in zip(st.columns(4),METRICS):
+            v=value(current,k); old=value(prior,k); change=ratio(v-old,old)
+            delta=f'{change:+.1f}% YoY' if pd.notna(change) and not flagged(current,k) and not flagged(prior,k) else None
+            col.metric(LABELS[k],display(current,k),delta=delta,delta_color='off')
+            r=ratio(v,value(current,'allocation'))
+            if k!='allocation' and pd.notna(r): col.caption(f'{r:.1f}% of allocation'+(' *' if flagged(current,k) else ''))
+        for col,title,k1,k2 in zip(st.columns(3),['Unallocated to FIs','Uncommitted allocation','Outstanding commitment'],['allocation','allocation','commitment'],['approved','commitment','cashflow']):
+            a,b=value(current,k1),value(current,k2); col.metric(title,money(a-b,scale)+(' *' if pd.notna(a-b) and (flagged(current,k1) or flagged(current,k2)) else ''))
+        st.caption('* Partial reported subtotal. Missing is not zero. DH allocation excludes central White Space.')
+        st.subheader('Financial trends')
+        a,b=st.columns(2); mode=a.radio('Chart',['Line','Bar'],horizontal=True,key='trend_mode'); basis=b.radio('View',['Amount','% of allocation'],horizontal=True,key='trend_basis')
+        metrics=st.multiselect('Indicators',METRICS,default=METRICS,format_func=LABELS.get,key='trend_metrics')
+        trend_groups=st.multiselect('Trend scope', ['Overall']+groups, default=[group], key='trend_scope_'+tr, help='Choose Overall or one or more DHs. Each selected DH is plotted separately.')
+        frequency=st.radio('Reporting frequency',['All snapshots','Year-end (H2)','Half-year (H1)'],horizontal=True,key='trend_frequency')
+        trend_opts=periods[periods.half.eq('H2' if frequency=='Year-end (H2)' else 'H1')].id.tolist() if frequency!='All snapshots' else opts
+        history=[]; fig=go.Figure()
+        for s in opts:
+            p=select(s); history.append({'Period':lookup[s],**{LABELS[k]:value(p,k) for k in METRICS},'Partial':', '.join(LABELS[k] for k in METRICS if flagged(p,k))})
+        for g in trend_groups:
+            for k in metrics:
+                ps=[select(s,g) for s in trend_opts]
+                ys=[ratio(value(p,k),value(p,'allocation')) if basis!='Amount' else value(p,k)/scale for p in ps]
+                ys=[float(v) if pd.notna(v) and np.isfinite(v) else None for v in ys]
+                flags=[flagged(p,k) or (basis!='Amount' and flagged(p,'allocation')) for p in ps]
+                args=dict(x=[lookup[s] for s in trend_opts],y=ys,name=f'{g} · {LABELS[k]}',customdata=['Partial subtotal' if f else 'Reported' for f in flags],hovertemplate='%{x}<br>%{y:,.2f}<br>%{customdata}<extra>%{fullData.name}</extra>')
+                if mode=='Line': fig.add_trace(go.Scatter(**args,mode='lines+markers',connectgaps=False,line=dict(color=palette[k],dash=['solid','dash','dot','dashdot'][trend_groups.index(g)%4]),marker=dict(size=9,symbol=['circle-open' if f else 'circle' for f in flags])))
+                else: fig.add_trace(go.Bar(**args,marker=dict(color=palette[k],opacity=[.45 if f else 1 for f in flags],pattern=dict(shape=['','/','x','.'][trend_groups.index(g)%4]))))
+        if not trend_opts or not trend_groups or not metrics: st.info('Select a scope, indicator and available reporting frequency.')
+        else:
+            fig.update_layout(barmode='group'); plot(fig,'trend_chart',unit if basis=='Amount' else '% of allocation')
+        st.subheader('DH performance')
+        k=st.selectbox('Rank by',METRICS,format_func=LABELS.get,key='dh_rank'); breakdown=df[df.snapshot_id==sid]; ranked=[]
+        for g,p in breakdown.groupby('comparable'):
+            v=value(p,k); ranked.append({'DH':g,'Amount':v/scale,'Quality':'Partial' if flagged(p,k) else 'Reported'})
+        ranked=pd.DataFrame(ranked).dropna(subset=['Amount']).sort_values('Amount')
+        if not ranked.empty:
+            fig=px.bar(ranked,x='Amount',y='DH',orientation='h',color='Quality',color_discrete_map={'Reported':palette[k],'Partial':'#94a3b8'},text_auto='.2f'); plot(fig,'dh_rank_chart',None)
+        drill=st.selectbox('Drill down into DH',['All selected DHs']+sorted(breakdown.comparable.unique()),key='drill_'+sid)
+        drill_rows=current if drill=='All selected DHs' else breakdown[breakdown.comparable==drill]
+        fi=read_table('initiatives'); fi=fi[(fi.snapshot_id==sid)&fi.dh_id.isin(drill_rows.dh_id)]
+        with st.expander('FI-level financial records',expanded=False):
+            st.dataframe(fi.drop(columns='snapshot_id'),hide_index=True,use_container_width=True)
+            st.download_button('Export FI records (SGD million)',fi.to_csv(index=False),'fi_records.csv',key='fi_export')
+        with st.expander('Underlying data and validation'):
+            st.dataframe(pd.DataFrame(history),hide_index=True); st.dataframe(current[['dh_name',*METRICS,'partial']],hide_index=True)
+            st.download_button('Export historical data (SGD million)',pd.DataFrame(history).to_csv(index=False),'rie_history.csv',key='dash_export')
+    with compare:
+        st.subheader('Cross-tranche benchmarking')
+        method=st.radio('Comparison mode',['Equivalent reporting stage','Any two reporting periods'],horizontal=True,key='cmp_method')
+        ids=list(lookup); aa=bb=None
+        if method=='Equivalent reporting stage':
+            tranches=sorted(snap.tranche.unique()); a,b=st.columns(2)
+            ta=a.selectbox('Base tranche',tranches,key='cmp_ta'); tb=b.selectbox('Comparison tranche',tranches,index=len(tranches)-1,key='cmp_tb')
+            sa=snap[snap.tranche==ta]; sb=snap[snap.tranche==tb]
+            stages=sorted(set(zip(sa.year,sa.half)) & set(zip(sb.year,sb.half)))
+            if stages:
+                year,half=st.selectbox('Common reporting stage',stages,format_func=lambda x:f'Year {x[0]} · {x[1]}',key='cmp_stage_'+ta+'_'+tb)
+                aa=sa[(sa.year==year)&(sa.half==half)].iloc[-1].id; bb=sb[(sb.year==year)&(sb.half==half)].iloc[-1].id
+            else: st.info('No matching year and half-year snapshots. Use Any two reporting periods to compare unmatched stages.')
+        else:
+            a,b=st.columns(2); aa=a.selectbox('Base period',ids,format_func=lookup.get,key='cmp_a'); bb=b.selectbox('Comparison period',ids,index=len(ids)-1,format_func=lookup.get,key='cmp_b')
+        if aa is not None and bb is not None:
+            st.caption(f'{lookup[aa]} versus {lookup[bb]}. Check actual reporting dates; matching stage labels do not guarantee identical elapsed time.')
+            pa=select(aa,'Overall'); pb=select(bb,'Overall')
+            common=sorted(set(pa.comparable.dropna()) & set(pb.comparable.dropna()))
+            scope=st.selectbox('Benchmark scope',['Overall','Compare DHs']+common,key='cmp_scope')
+            basis=st.radio('Benchmark display',['Absolute amount','% of allocation','% change from base'],horizontal=True,key='cmp_basis')
+            chosen=st.multiselect('Benchmark indicators',METRICS,default=METRICS,format_func=LABELS.get,key='cmp_metrics')
+            result=[]; fig=go.Figure(); x=[]; left=[]; right=[]; changes=[]; quality=[]
+            for g in (common if scope=='Compare DHs' else [scope]):
+                p,q=select(aa,g),select(bb,g)
+                for k in chosen:
+                    av,bv=value(p,k),value(q,k); incomplete=flagged(p,k) or flagged(q,k)
+                    diff=bv-av if not incomplete else np.nan
+                    ar,br=ratio(av,value(p,'allocation')),ratio(bv,value(q,'allocation'))
+                    rate_partial=incomplete or flagged(p,'allocation') or flagged(q,'allocation')
+                    change=ratio(diff,av)
+                    x.append(f'{g} · {LABELS[k]}'); left.append(av/scale if basis=='Absolute amount' else ar); right.append(bv/scale if basis=='Absolute amount' else br); changes.append(change); quality.append('Partial subtotal' if incomplete else 'Reported')
+                    result.append({'DH':g,'Indicator':LABELS[k],'Base':display(p,k),'Comparison':display(q,k),'Variance':money(diff,scale),'Change %':change,'Base % of allocation':ar,'Comparison % of allocation':br,'Difference (pp)':br-ar if not rate_partial else np.nan,'Quality':'Partial' if rate_partial else 'Reported'})
+            if basis=='% change from base':
+                fig.add_bar(x=x,y=changes,name='Change from base',marker_color='#2563eb'); fig.add_hline(y=0)
+            else:
+                for label,ys,color in [(lookup[aa],left,'#94a3b8'),(lookup[bb],right,'#2563eb')]:
+                    fig.add_bar(name=label,x=x,y=ys,marker_color=color,customdata=quality,hovertemplate='%{y:,.2f}<br>%{customdata}<extra>%{fullData.name}</extra>')
+            if result:
+                fig.update_layout(barmode='group'); plot(fig,'compare_chart',unit if basis=='Absolute amount' else '%')
+                st.dataframe(pd.DataFrame(result),hide_index=True,use_container_width=True)
+                st.download_button('Export benchmark',pd.DataFrame(result).to_csv(index=False),'rie_benchmark.csv',key='cmp_export')
+            else: st.info('Select indicators and a comparable DH scope.')
+            st.caption('Percentage utilisation = indicator / revised DH allocation. Percentage change = (comparison − base) / base. Percentage-point differences compare utilisation rates. Missing or partial data suppresses variance; zero base suppresses percentage change. Overall includes all reported DHs, excluding central White Space.')
+    with ws:
+        st.subheader('Central White Space reserve')
+        a,b,c=st.columns(3); a.metric('Official RIE envelope',money(sr.envelope,scale)); b.metric('Central reserve remaining',money(sr.ws,scale)); c.metric('Total DH allocation',money(value(select(sid,'Overall'),'allocation'),scale))
+        w=periods.copy(); w['Reserve']=pd.to_numeric(w.ws,errors='coerce')/scale; w['Period']=w.id.map(lookup)
+        fig=px.line(w,x='Period',y='Reserve',markers=True); fig.update_traces(connectgaps=False); plot(fig,'ws_chart',unit)
+        st.dataframe(w[['Period','Reserve']],hide_index=True)
+        st.caption('Transferred White Space is already included in DH allocations. The current database stores reserve balances, not transfer-level records; DH transfer distribution and opening reserve are not inferred from balance changes.')
+
 
 @st.cache_resource
 def embedding_model():
