@@ -590,6 +590,95 @@ def partial_metric(df,k):
 def money(v,scale=1):
     return 'N/A' if pd.isna(v) else f'S${v/scale:,.2f}'+('B' if scale==1000 else 'M')
 
+def extract_ws_snapshot(blob, filename, tranche, year):
+    """Reported cumulative WS allocations, in SGD million; never infer from DH budget growth."""
+    import openpyxl
+    if excluded_upload(filename): return {}, None, 'Excluded workbook'
+    w=openpyxl.load_workbook(io.BytesIO(blob),data_only=True,read_only=True)
+    try:
+        aliases={'MTC':'MTC','HHP':'HHP','USS':'USS','SNDE':'SNDE','AR':'AR / NRI','AR / NRI':'AR / NRI','I&E':'I&E','Mpwr':'Talent','RIET':'Talent','Talent':'Talent','Manpower':'Talent'}
+        out={}; pool=None; source='No verified WS allocation table'
+        if 'WS_Allocation' in w.sheetnames:
+            rows=list(w['WS_Allocation'].values)
+            for r in rows[1:]:
+                if len(r)>=2 and clean(r[0]):
+                    if str(r[0]).strip()=='Adjusted WS pool': pool=num(r[1]); continue
+                    name=aliases.get(str(r[0]).strip(),str(r[0]).strip())
+                    if name in out: raise ValueError('Duplicate WS DH: '+name)
+                    out[name]=num(r[1])
+            source='WS_Allocation (SGD million)'
+        elif tranche=='RIE2025' and year in (2,3,4) and 'WS Full-Scale' in w.sheetnames and f'fy{20+year}' in filename.lower():
+            rows=list(w['WS Full-Scale'].values)
+            for r in rows[1:8]:
+                if len(r)<15 or r[12] not in aliases: raise ValueError('Unexpected WS summary layout')
+                cells=[r[13]] if year==2 else [r[14]] if year==3 else list(r[13:17])
+                out[aliases[r[12]]]=sum(num(v,1e-6) for v in cells) if all(v is not None for v in cells) else None
+            pool=3750 if year==2 else 5367 if year==3 else None
+            source='WS Full-Scale summary; '+('Call 1' if year==2 else 'cumulative through Call 2, excluding June offcycle' if year==3 else 'Calls 1–3 and offcycle before end-FY24')
+        elif tranche=='RIE2025' and year==5 and 'apr2026' in norm(filename).replace('_','') and 'Summary Charts' in w.sheetnames:
+            rows=list(w['Summary Charts'].values)
+            for i,r in enumerate(rows):
+                if len(r)>1 and r[0]=='White Space Wins' and r[1]=='D/H Allocation (WS)':
+                    for rr in rows[i+1:i+8]:
+                        if rr[0] in aliases: out[aliases[rr[0]]]=num(rr[1],1e-6)
+                    break
+            source='Summary Charts: White Space Wins (reported net DH allocation)'
+        elif tranche=='RIE2030' and year==1 and 'WS' in w.sheetnames and 'jun_26' in norm(filename):
+            sh=w['WS']; a=sh.cell(2,7).value; b=sh.cell(3,7).value
+            if 'HHP' in str(a) and 'NRI' in str(b):
+                out={k:0.0 for k in set(aliases.values())}; out['HHP']=num(sh.cell(2,6).value,1e-6); out['AR / NRI']=num(sh.cell(3,6).value,1e-6); pool=num(sh.cell(21,6).value,1e-6)
+                source='WS rows 2–3: post-opening right-siting; excludes opening baseline transfers'
+        return out,pool,source
+    finally: w.close()
+
+@st.cache_data(show_spinner=False)
+def ws_snapshot_cached(blob, filename, tranche, year):
+    return extract_ws_snapshot(blob,filename,tranche,year)
+
+def ws_trends(periods, lookup, scale, unit, key):
+    import plotly.graph_objects as go
+    st.subheader('White Space allocation trends')
+    rows=[]; totals=[]
+    with connect() as c:
+        for r in periods.itertuples():
+            blob=c.execute('SELECT workbook FROM snapshots WHERE id=?',(r.id,)).fetchone()[0]
+            try: amounts,pool,source=ws_snapshot_cached(blob,r.filename,r.tranche,r.year)
+            except Exception as e: amounts,pool,source={},None,'Extraction unavailable: '+str(e)
+            total=sum(amounts.values()) if amounts and all(v is not None for v in amounts.values()) else None
+            totals.append(dict(Period=lookup[r.id],Allocated=total,Remaining=r.ws,Pool=pool,Half=r.half,Source=source))
+            for dh,v in amounts.items(): rows.append(dict(Period=lookup[r.id],DH=dh,Amount=v,Half=r.half,Source=source))
+    t=pd.DataFrame(totals); d=pd.DataFrame(rows,columns=['Period','DH','Amount','Half','Source'])
+    for k in ['Allocated','Remaining','Pool']: t[k]=pd.to_numeric(t[k],errors='coerce')
+    a,b,c=st.columns(3); mode=a.radio('WS chart',['Line','Bar'],horizontal=True,key=key+'mode'); basis=b.radio('WS view',['Amount','Percentage'],horizontal=True,key=key+'basis'); freq=c.selectbox('WS reporting frequency',['All snapshots','H2','H1'],key=key+'freq')
+    if freq!='All snapshots': t=t[t.Half==freq]; d=d[d.Half==freq]
+    scope=st.multiselect('WS allocation scope',['Overall']+sorted(d.DH.unique()),default=['Overall'],key=key+'scope')
+    indicators=st.multiselect('Overall WS indicators',['Allocated','Remaining','Pool'],default=['Allocated','Remaining'],key=key+'ind')
+    fig=go.Figure(); x=t.Period.tolist()
+    def trace(name,values):
+        y=[float(v) if pd.notna(v) else None for v in values]
+        if mode=='Line': fig.add_scatter(x=x,y=y,name=name,mode='lines+markers',connectgaps=False)
+        else: fig.add_bar(x=x,y=y,name=name)
+    for g in scope:
+        if g=='Overall':
+            for k in indicators:
+                trace({'Allocated':'Cumulative WS allocated to DHs','Remaining':'Central WS remaining','Pool':'Adjusted WS pool'}[k],t[k]/scale if basis=='Amount' else 100*t[k]/t.Pool.where(t.Pool>0))
+        else:
+            vals=pd.to_numeric(d[d.DH==g].set_index('Period').Amount.reindex(x),errors='coerce')
+            trace(g,vals/scale if basis=='Amount' else 100*vals.to_numpy()/t.Pool.where(t.Pool>0).to_numpy())
+    fig.update_layout(height=380,barmode='group',legend=dict(orientation='h',y=1.15),yaxis_title=unit if basis=='Amount' else '% of reported adjusted WS pool',margin=dict(l=15,r=15,t=30,b=15))
+    st.plotly_chart(fig,use_container_width=True,key=key+'chart')
+    st.caption('WS used means cumulative allocation to DHs, not cashflow. Missing allocations or pool values remain gaps. Percentage uses the reported adjusted pool; no reserve-balance subtraction or double counting.')
+    if not d.empty:
+        period=st.selectbox('WS distribution reporting period',x,index=len(x)-1,key=key+'period') if x else None
+        dd=d[d.Period==period].copy(); dd['Amount']=pd.to_numeric(dd.Amount,errors='coerce')
+        if not dd.empty:
+            dd['Share of reported DH allocations (%)']=100*dd.Amount/dd.Amount.sum() if dd.Amount.notna().all() and dd.Amount.sum()>0 else np.nan
+            dd[unit]=dd.Amount/scale
+            st.dataframe(dd[['DH',unit,'Share of reported DH allocations (%)']],hide_index=True)
+    with st.expander('WS source data and export'):
+        st.dataframe(t,hide_index=True); st.dataframe(d,hide_index=True)
+        st.download_button('Export WS allocations (SGD million)',d.to_csv(index=False),'ws_allocations.csv',key=key+'export')
+
 def dashboard():
     import plotly.graph_objects as go
     st.header('RIE Analytics')
@@ -656,13 +745,8 @@ def dashboard():
         if not trend_opts or not trend_groups or not metrics: st.info('Select a scope, indicator and available reporting frequency.')
         else:
             fig.update_layout(barmode='group'); plot(fig,'trend_chart',unit if basis=='Amount' else '% of allocation')
-        st.subheader('DH performance')
-        k=st.selectbox('Rank by',METRICS,format_func=LABELS.get,key='dh_rank'); breakdown=df[df.snapshot_id==sid]; ranked=[]
-        for g,p in breakdown.groupby('comparable'):
-            v=value(p,k); ranked.append({'DH':g,'Amount':v/scale,'Quality':'Partial' if flagged(p,k) else 'Reported'})
-        ranked=pd.DataFrame(ranked).dropna(subset=['Amount']).sort_values('Amount')
-        if not ranked.empty:
-            fig=px.bar(ranked,x='Amount',y='DH',orientation='h',color='Quality',color_discrete_map={'Reported':palette[k],'Partial':'#94a3b8'},text_auto='.2f'); plot(fig,'dh_rank_chart',None)
+        ws_trends(periods,lookup,scale,unit,'overview_ws_')
+        breakdown=df[df.snapshot_id==sid]
         drill=st.selectbox('Drill down into DH',['All selected DHs']+sorted(breakdown.comparable.unique()),key='drill_'+sid)
         drill_rows=current if drill=='All selected DHs' else breakdown[breakdown.comparable==drill]
         fi=read_table('initiatives'); fi=fi[(fi.snapshot_id==sid)&fi.dh_id.isin(drill_rows.dh_id)]
@@ -717,12 +801,8 @@ def dashboard():
             else: st.info('Select indicators and a comparable DH scope.')
             st.caption('Percentage utilisation = indicator / revised DH allocation. Percentage change = (comparison − base) / base. Percentage-point differences compare utilisation rates. Missing or partial data suppresses variance; zero base suppresses percentage change. Overall includes all reported DHs, excluding central White Space.')
     with ws:
-        st.subheader('Central White Space reserve')
         a,b,c=st.columns(3); a.metric('Official RIE envelope',money(sr.envelope,scale)); b.metric('Central reserve remaining',money(sr.ws,scale)); c.metric('Total DH allocation',money(value(select(sid,'Overall'),'allocation'),scale))
-        w=periods.copy(); w['Reserve']=pd.to_numeric(w.ws,errors='coerce')/scale; w['Period']=w.id.map(lookup)
-        fig=px.line(w,x='Period',y='Reserve',markers=True); fig.update_traces(connectgaps=False); plot(fig,'ws_chart',unit)
-        st.dataframe(w[['Period','Reserve']],hide_index=True)
-        st.caption('Transferred White Space is already included in DH allocations. The current database stores reserve balances, not transfer-level records; DH transfer distribution and opening reserve are not inferred from balance changes.')
+        ws_trends(periods,lookup,scale,unit,'detail_ws_')
 
 
 @st.cache_resource
