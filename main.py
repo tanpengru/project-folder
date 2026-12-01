@@ -834,28 +834,145 @@ def documents():
             if p.resolve().is_relative_to(DOCUMENT_FOLDER.resolve()) and p.is_file(): p.unlink()
             clear_results(); st.rerun()
 
+def excluded_upload(name):
+    n=norm(name)
+    return ('fy23' in n and 'jun_2024' in n) or ('fy25' in n and ('oct2026' in n or 'oct_2026' in n))
+
+
+def legacy_parse(blob, name):
+    import openpyxl
+    w=openpyxl.load_workbook(io.BytesIO(blob),data_only=True,read_only=True)
+    ds=[]; fs=[]; warnings=[]; meta={}
+    def val(sh,r,c): return num(sh.cell(r,c).value,1e-6)
+    def add(d,initial,allocation,approved,commitment,cashflow,partial=''):
+        ds.append(dict(dh_id=d,dh_name=d,comparable=d,initial=initial,allocation=allocation,approved=approved,commitment=commitment,cashflow=cashflow,partial=partial))
+    def totals(sh):
+        rows=list(sh.iter_rows(values_only=True)); h=rows[0]
+        cols={}
+        for i,x in enumerate(h):
+            t=str(x or '').lower()
+            if 'allocation at' in t and ('mar 2025' in t or 'mar 2026' in t): cols['approved']=i
+            if 'commitment at' in t: cols['commitment']=i
+            if 'cashflow at' in t: cols['cashflow']=i
+        if 'approved' not in cols: raise ValueError('Unrecognised FI headers: '+sh.title)
+        total=next(r for r in rows if 'total approved allocation' in str(r[0]).lower())
+        alloc=next(r for r in rows if 'rie2025 total allocation' in str(r[0]).lower())
+        get=lambda r,k:num(r[cols[k]],1e-6) if k in cols and not re.match(r'^N/?A(?:\s|$)',str(r[cols[k]]).strip(),re.I) else None
+        return rows,cols,total,get(alloc,'approved'),get
+    try:
+        n=norm(name)
+        if excluded_upload(name): raise ValueError('Superseded workbook excluded')
+        if 'FY21 Summary' in w.sheetnames:
+            sh=w['FY21 Summary']; meta=dict(tranche='RIE2025',year=1,half='H2',report_date='2022-04-01',envelope=25000,ws=val(sh,13,4))
+            for r,d in enumerate(['MTC','HHP','USS','SNDE','AR / NRI','I&E','Talent'],5):
+                a,b,c,e=[val(sh,r,i) for i in range(3,7)]
+                if d=='AR / NRI': a+=val(sh,12,3); b+=val(sh,12,4); c+=val(sh,12,5)
+                add(d,a,a,b,c,e,'cashflow' if d=='AR / NRI' else '')
+            warnings.append('FY21 topline used as DH allocation; reported allocation used as FI funding proxy. A*STAR Core cashflow missing; historical RIE2015/2020 columns not imported.')
+        elif 'rie_2030' in n and 'Summary' in w.sheetnames:
+            sh=w['Summary']; meta=dict(tranche='RIE2030',year=1,half='H1',report_date='2026-06-30',envelope=val(sh,10,3),ws=val(sh,9,3))
+            for r,d in enumerate(['MTC','HHP','USS','SNDE','I&E','AR / NRI','Talent'],2): add(d,*[val(sh,r,i) for i in (2,3,4)],None,None,'commitment,cashflow')
+            warnings.append('June 2026 early Year 1 snapshot; commitment and cashflow not reported. Reporting date is month-end assumption.')
+        elif ('fy22' in n or 'fy23' in n) and 'Summary' in w.sheetnames:
+            sh=w['Summary']; y=2 if 'fy22' in n else 3; c=15 if y==2 else 16
+            if 'topline' not in str(sh.cell(1,c).value).lower(): raise ValueError('Unexpected summary headers')
+            meta=dict(tranche='RIE2025',year=y,half='H2',report_date=f'{2021+y}-03-31',envelope=25000 if y==2 else 28000,ws=val(sh,9,c+1))
+            for r,d in enumerate(['MTC','HHP','USS','SNDE','AR / NRI','I&E','Talent'],2):
+                v=[val(sh,r,c+i) for i in (0,1,2,4,6)]; partial=''
+                if y==3 and d=='AR / NRI':
+                    v[3]=val(w['AR'],21,13); v[4]=val(w['AR'],21,14); warnings.append('FY23 AR detailed totals used instead of conflicting summary; review AR row 21.')
+                if y==3 and d=='I&E': partial='commitment,cashflow'; warnings.append('FY23 I&E commitment/cashflow omit unreported IAF-ICP and RIS(C).')
+                add(d,*v,partial)
+        elif ('fy24' in n or 'fy25' in n) and any(x.startswith('Summary (cp') for x in w.sheetnames):
+            y=4 if 'fy24' in n else 5; meta=dict(tranche='RIE2025',year=y,half='H2',report_date=f'{2021+y}-03-31',envelope=None,ws=None)
+            for d,aliases in [('MTC',['MTC']),('HHP',['HHP']),('USS',['USS']),('SNDE',['SNDE']),('AR / NRI',['AR and NRI','AR']),('I&E',['I&E']),('Talent',['RIET','Mpwr'])]:
+                sh=w[next(a for a in aliases if a in w.sheetnames)]; rows,cols,total,allocation,get=totals(sh)
+                partial=[]
+                for k in ['commitment','cashflow']:
+                    if k not in cols or any(get(r,k) is None for r in rows[1:] if isinstance(r[0],(int,float)) and r[1]): partial.append(k)
+                add(d,None,allocation,get(total,'approved'),get(total,'commitment'),get(total,'cashflow'),','.join(partial))
+                for i,r in enumerate(rows[1:],2):
+                    if isinstance(r[0],(int,float)) and r[1]: fs.append(dict(dh_id=d,fi_id=str(i),fi_name=str(r[1]),**{k:get(r,k) for k in METRICS[1:]},metadata=json.dumps({'sheet':sh.title,'row':i,'fund_source':str(r[2]),'approval_date':str(r[4])})))
+            warnings.append('Used current DH worksheets, not copied FY23 summary. White Space/envelope require explicit confirmation. FI allocation used as approval proxy.')
+        else: raise ValueError('Unrecognised legacy format; use manual mapping.')
+        if not fs: warnings.append('Summary-level import only; FI drill-down unavailable for this workbook.')
+        return meta,ds,fs,warnings
+    finally: w.close()
+
+
+def manual_parse(blob, key):
+    book=pd.ExcelFile(io.BytesIO(blob),engine='openpyxl')
+    sheet=st.selectbox('DH summary sheet',book.sheet_names,key=key+'sheet')
+    raw=pd.read_excel(book,sheet_name=sheet,header=None)
+    st.dataframe(raw.head(30))
+    start=st.number_input('First DH row (Excel row number)',1,max(1,len(raw)),2 if len(raw)>1 else 1,key=key+'start')
+    end=st.number_input('Last DH row (inclusive)',int(start),max(int(start),len(raw)),min(len(raw),int(start)+6),key=key+'end')
+    opts=[None]+list(raw.columns)
+    mapping={k:st.selectbox(k,opts,format_func=lambda x:'Not reported' if x is None else str(x+1),key=key+k) for k in ['DH name','allocation','initial','approved','commitment','cashflow']}
+    return raw,int(start),int(end),mapping
+
+
 def financial_repository():
-    st.header('RIE financial database'); st.caption('One validated workbook per tranche, year and half-year. Annual submissions use H2.')
-    f=st.file_uploader('Upload standard RIE workbook',type=['xlsx'],key='rie_upload')
-    with st.form('rie_meta'):
-        tr=st.text_input('RIE tranche','RIE2025'); year=st.number_input('Tranche year',1,5,1); half=st.selectbox('Half-year',['H1','H2']); date=st.date_input('Reporting date'); unit=st.selectbox('Workbook amount unit',['SGD million','SGD dollars','SGD billion']); env=st.text_input('Official envelope (SGD million; blank if unknown)'); ws=st.text_input('Central White Space remaining (SGD million; blank if unknown)'); preview=st.form_submit_button('Validate and preview')
-    if preview:
-        st.session_state.pop('rie_preview',None)
-        if not f: st.error('Choose a workbook.')
-        else:
+    st.header('RIE financial database')
+    st.caption('Upload individual Excel files or ZIP archives. Review and commit each reporting snapshot separately.')
+    uploads=st.file_uploader('Excel workbooks or ZIP',type=['xlsx','zip'],accept_multiple_files=True,key='rie_bulk')
+    candidates={}
+    for f in uploads:
+        try:
+            if f.name.lower().endswith('.zip'):
+                with zipfile.ZipFile(io.BytesIO(f.getvalue())) as z:
+                    for item in z.infolist():
+                        name=Path(item.filename).name
+                        if not name.lower().endswith('.xlsx') or name.startswith('~$'): continue
+                        if excluded_upload(name): st.warning('Excluded: '+name); continue
+                        if item.file_size>50_000_000: st.warning('Too large: '+name); continue
+                        candidates[f.name+' / '+item.filename]=(name,z.read(item))
+            elif excluded_upload(f.name): st.warning('Excluded: '+f.name)
+            else: candidates[f.name]=(f.name,f.getvalue())
+        except Exception as e: st.error(str(e))
+    if candidates:
+        selected=st.selectbox('Workbook to review',list(candidates)); name,blob=candidates[selected]
+        key=hashlib.sha256(blob).hexdigest()[:16]; mode=st.radio('Import format',['Automatic','Manual DH summary mapping'],key=key+'mode')
+        inferred={}; ds=fs=warnings=None; manual=None
+        if mode=='Automatic':
             try:
-                if not re.fullmatch(r'RIE\d{4}',tr.strip().upper()): raise ValueError('Use RIE followed by four digits.')
-                blob=f.getvalue(); ds,fs,warnings=parse_workbook(blob,{'SGD million':1,'SGD dollars':1e-6,'SGD billion':1000}[unit]); meta=dict(tranche=tr.strip().upper(),year=int(year),half=half,report_date=date.isoformat(),filename=Path(f.name).name,envelope=num(env),ws=num(ws))
+                if 'DH_Allocation' in pd.ExcelFile(io.BytesIO(blob)).sheet_names: pass
+                else: inferred,ds,fs,warnings=legacy_parse(blob,name)
+            except Exception as e: st.warning(str(e)+' Select manual mapping if needed.')
+        else: manual=manual_parse(blob,key)
+        with st.form(key+'meta'):
+            tr=st.text_input('RIE tranche',inferred.get('tranche','RIE2025')); year=st.number_input('Tranche year',1,5,inferred.get('year',1)); half=st.selectbox('Half-year',['H1','H2'],index=0 if inferred.get('half')=='H1' else 1)
+            date=st.date_input('Reporting date',value=datetime.fromisoformat(inferred['report_date']).date() if inferred.get('report_date') else datetime.today().date()); unit=st.selectbox('Amount unit (standard/manual only)',['SGD dollars','SGD million','SGD billion']); env=st.text_input('Official envelope (SGD million)',str(inferred.get('envelope') or '')); ws=st.text_input('Central White Space remaining (SGD million)',str(inferred.get('ws') if inferred.get('ws') is not None else '')); preview=st.form_submit_button('Validate and preview')
+        if preview:
+            st.session_state.pop('rie_preview',None)
+            try:
+                factor={'SGD million':1,'SGD dollars':1e-6,'SGD billion':1000}[unit]
+                if manual is not None:
+                    raw,start,end,m=manual; ds=[]; fs=[]; warnings=['Manual summary mapping: verify all selected rows and units. No FI detail imported.']
+                    if m['DH name'] is None or m['allocation'] is None: raise ValueError('Map DH name and allocation')
+                    for _,r in raw.iloc[start-1:end].iterrows():
+                        d=clean(r[m['DH name']]);
+                        if not d or norm(d) in ('total','white_space','ws'): raise ValueError('Select DH rows only, excluding totals and White Space')
+                        vals={k:num(r[m[k]],factor) if m[k] is not None else None for k in METRICS+['initial']}
+                        if vals['allocation'] is None: raise ValueError('Missing allocation for '+d)
+                        ds.append(dict(dh_id=d,dh_name=d,comparable=d,partial='',**vals))
+                elif ds is None: ds,fs,warnings=parse_workbook(blob,factor)
+                if not re.fullmatch(r'RIE\d{4}',tr.strip().upper()): raise ValueError('Invalid tranche')
+                if len({r['dh_id'] for r in ds})!=len(ds): raise ValueError('Duplicate DH IDs')
+                meta=dict(tranche=tr.strip().upper(),year=int(year),half=half,report_date=date.isoformat(),filename=name,envelope=num(env),ws=num(ws))
+                if inferred and any(meta[k]!=inferred[k] for k in ('tranche','year','half')): warnings.append('Reporting stage differs from detected stage; verify before committing.')
                 if meta['envelope'] is not None and meta['ws'] is not None and abs(sum(r['allocation'] for r in ds)+meta['ws']-meta['envelope'])>0.01: warnings.append('DH allocation + central reserve does not reconcile to official envelope.')
                 st.session_state['rie_preview']=(meta,blob,ds,fs,warnings)
             except Exception as e: st.error(str(e))
-    if 'rie_preview' in st.session_state:
-        meta,blob,ds,fs,warnings=st.session_state['rie_preview']; st.write({k:v for k,v in meta.items()}); st.dataframe(pd.DataFrame(ds)); st.dataframe(pd.DataFrame(fs))
-        for w in warnings: st.warning(w)
-        accept=st.checkbox('I have reviewed the preview and warnings',key='rie_accept'); replace=st.checkbox('Replace existing period and remove its old workbook and records',key='rie_replace')
-        if st.button('Commit financial snapshot',disabled=not accept):
-            try: save_snapshot(meta,blob,ds,fs,replace); del st.session_state['rie_preview']; clear_results(); st.rerun()
-            except Exception as e: st.error(str(e))
+        if 'rie_preview' in st.session_state:
+            meta,b,ds,fs,warnings=st.session_state['rie_preview']
+            if b==blob:
+                st.write(meta); st.dataframe(pd.DataFrame(ds)); st.dataframe(pd.DataFrame(fs))
+                for warning in warnings: st.warning(warning)
+                accept=st.checkbox('I reviewed this snapshot and warnings',key=key+'accept'); replace=st.checkbox('Replace existing period',key=key+'replace')
+                if st.button('Commit financial snapshot',disabled=not accept,key=key+'commit'):
+                    try: save_snapshot(meta,b,ds,fs,replace); del st.session_state['rie_preview']; clear_results(); st.rerun()
+                    except Exception as e: st.error(str(e))
     snap=read_table('snapshots'); st.subheader('Stored snapshots'); st.dataframe(snap.drop(columns='id'),hide_index=True)
     if not snap.empty:
         opts={r.id:f'{r.tranche} Y{r.year}{r.half} — {r.filename}' for r in snap.itertuples()}; sid=st.selectbox('Manage snapshot',list(opts),format_func=opts.get,key='rie_manage')
