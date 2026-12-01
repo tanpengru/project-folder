@@ -1,5 +1,6 @@
 
 import streamlit as st
+from html import escape
 
 # ============================================================
 # PAGE CONFIGURATION
@@ -11,11 +12,13 @@ st.set_page_config(
     page_icon="📊"
 )
 
+APP_VERSION = "6.0"
+
 # ============================================================
-# PAGE STYLING
+# PROFESSIONAL PAGE STYLING
 # ============================================================
 
-st.markdown("""
+st.html("""
 <style>
 
 .block-container {
@@ -24,9 +27,13 @@ st.markdown("""
     padding-bottom: 3rem;
 }
 
+/* Application header */
+
 .pai-header {
     background: linear-gradient(
-        120deg, #142B46 0%, #234C70 100%
+        120deg,
+        #142B46 0%,
+        #234C70 100%
     );
     padding: 36px;
     border-radius: 16px;
@@ -35,10 +42,11 @@ st.markdown("""
 }
 
 .pai-header h1 {
-    color: white !important;
+    color: #FFFFFF !important;
     font-size: 38px;
     font-weight: 700;
     margin: 0 0 12px 0;
+    padding: 0;
 }
 
 .pai-eyebrow {
@@ -57,29 +65,48 @@ st.markdown("""
 }
 
 .pai-version {
+    display: inline-block;
     color: #C7D9EB;
+    background: rgba(255,255,255,0.10);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 6px;
+    padding: 6px 12px;
     font-size: 12px;
     margin-top: 20px;
 }
+
+/* Feature cards */
 
 .feature-card {
     border: 1px solid rgba(128,128,128,0.25);
     border-radius: 12px;
     padding: 24px;
-    min-height: 185px;
+    min-height: 190px;
     margin-bottom: 14px;
+    transition: border-color 0.2s ease,
+                box-shadow 0.2s ease,
+                transform 0.2s ease;
+}
+
+.feature-card:hover {
+    border-color: #5B8DB8;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.07);
+    transform: translateY(-2px);
 }
 
 .feature-card h3 {
     font-size: 19px;
+    font-weight: 600;
     margin-top: 8px;
     margin-bottom: 10px;
+    padding: 0;
 }
 
 .feature-card p {
     font-size: 14px;
     line-height: 1.7;
     opacity: 0.85;
+    margin-bottom: 0;
 }
 
 .feature-icon {
@@ -87,87 +114,275 @@ st.markdown("""
     margin-bottom: 8px;
 }
 
+/* Section labels */
+
 .section-label {
     color: #64748B;
     font-size: 12px;
     font-weight: 600;
     letter-spacing: 1.2px;
     text-transform: uppercase;
+    margin-top: 8px;
     margin-bottom: 8px;
 }
+
+/* Objective cards */
+
+.objective-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    border: 1px solid rgba(128,128,128,0.20);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 10px;
+}
+
+.objective-number {
+    color: #5B8DB8;
+    font-size: 24px;
+    font-weight: 700;
+    min-width: 38px;
+}
+
+.objective-title {
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 5px;
+}
+
+.objective-description {
+    font-size: 14px;
+    line-height: 1.6;
+    opacity: 0.85;
+}
+
+/* Workflow steps */
+
+.workflow-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    border: 1px solid rgba(128,128,128,0.20);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 10px;
+}
+
+.step-number {
+    background: #234C70;
+    color: #FFFFFF;
+    border-radius: 50%;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.step-title {
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 5px;
+}
+
+.step-description {
+    font-size: 14px;
+    line-height: 1.6;
+    opacity: 0.85;
+}
+
+/* Streamlit tabs */
+
+.stTabs [data-baseweb="tab-list"] {
+    gap: 12px;
+    border-bottom: 1px solid rgba(128,128,128,0.20);
+}
+
+.stTabs [data-baseweb="tab"] {
+    padding: 12px 20px;
+    font-weight: 500;
+}
+
+/* Expanders */
 
 [data-testid="stExpander"] {
     border-radius: 10px;
     margin-bottom: 10px;
 }
 
+/* Footer */
+
+.pai-footer {
+    text-align: center;
+    padding: 24px;
+    opacity: 0.75;
+    font-size: 13px;
+    line-height: 1.8;
+}
+
+/* Responsive layout */
+
+@media (max-width: 768px) {
+
+    .pai-header {
+        padding: 24px;
+    }
+
+    .pai-header h1 {
+        font-size: 30px;
+    }
+
+    .pai-description {
+        font-size: 14px;
+    }
+
+    .feature-card {
+        min-height: auto;
+        padding: 18px;
+    }
+
+    .stTabs [data-baseweb="tab"] {
+        padding: 10px 12px;
+    }
+
+}
+
 </style>
-""", unsafe_allow_html=True)
+""")
 
 
 # ============================================================
 # HELPER FUNCTIONS
 # ============================================================
 
-def feature_card(icon, title, description):
-
-    st.markdown(
-        f"""
-        <div class="feature-card">
-            <div class="feature-icon">{icon}</div>
-            <h3>{title}</h3>
-            <p>{description}</p>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-
 def section_label(text):
+    """Display a consistent section label."""
 
-    st.markdown(
-        f'<div class="section-label">{text}</div>',
-        unsafe_allow_html=True
-    )
+    st.html(f"""
+    <div class="section-label">
+        {escape(str(text))}
+    </div>
+    """)
+
+
+def feature_card(icon, title, description):
+    """Display an application feature card."""
+
+    st.html(f"""
+    <div class="feature-card">
+
+        <div class="feature-icon">
+            {escape(str(icon))}
+        </div>
+
+        <h3>{escape(str(title))}</h3>
+
+        <p>{escape(str(description))}</p>
+
+    </div>
+    """)
+
+
+def objective_card(number, title, description):
+    """Display a strategic objective."""
+
+    st.html(f"""
+    <div class="objective-card">
+
+        <div class="objective-number">
+            {escape(str(number))}
+        </div>
+
+        <div>
+
+            <div class="objective-title">
+                {escape(str(title))}
+            </div>
+
+            <div class="objective-description">
+                {escape(str(description))}
+            </div>
+
+        </div>
+
+    </div>
+    """)
+
+
+def workflow_step(number, title, description):
+    """Display an individual user guide step."""
+
+    st.html(f"""
+    <div class="workflow-step">
+
+        <div class="step-number">
+            {number:02d}
+        </div>
+
+        <div>
+
+            <div class="step-title">
+                {escape(str(title))}
+            </div>
+
+            <div class="step-description">
+                {escape(str(description))}
+            </div>
+
+        </div>
+
+    </div>
+    """)
 
 
 # ============================================================
 # APPLICATION HEADER
 # ============================================================
 
-st.markdown("""
+st.html(f"""
 <div class="pai-header">
 
     <div class="pai-eyebrow">
-        STRATEGIC PLANNING & FINANCIAL INTELLIGENCE
+        STRATEGIC PLANNING &amp; FINANCIAL INTELLIGENCE
     </div>
 
     <h1>Plans AI (PAI)</h1>
 
     <div class="pai-description">
+
         Transforming financial information and institutional
         knowledge into actionable strategic insights.
+
         <br><br>
-        An integrated platform for RIE financial monitoring,
+
+        An integrated platform for Research, Innovation
+        and Enterprise (RIE) financial monitoring,
         strategic planning and AI-assisted knowledge retrieval.
+
     </div>
 
     <div class="pai-version">
-        Version 6.0 · About the Platform
+        Version {APP_VERSION} · About the Platform
     </div>
 
 </div>
-""", unsafe_allow_html=True)
+""")
 
 
 # ============================================================
 # PAGE NAVIGATION
 # ============================================================
 
-tab1, tab2, tab3 = st.tabs([
+tab_overview, tab_guide, tab_faq = st.tabs([
+
     "Overview",
     "Getting Started",
     "FAQs"
+
 ])
 
 
@@ -175,7 +390,7 @@ tab1, tab2, tab3 = st.tabs([
 # TAB 1 — OVERVIEW
 # ============================================================
 
-with tab1:
+with tab_overview:
 
     section_label("About the platform")
 
@@ -191,17 +406,16 @@ with tab1:
     manual financial collation, repetitive information
     searches and preparation of management insights.
 
-    By making Research, Innovation and Enterprise (RIE)
-    financial information more accessible and comparable,
-    PAI enables users to focus on analysis, interpretation
-    and strategic decision-making.
+    By making RIE financial information more accessible
+    and comparable, PAI enables users to focus on
+    analysis, interpretation and strategic decision-making.
     """)
 
     st.divider()
 
-    # --------------------------------------------------------
+    # ========================================================
     # CORE APPLICATION MODULES
-    # --------------------------------------------------------
+    # ========================================================
 
     section_label("Application modules")
 
@@ -215,10 +429,9 @@ with tab1:
             "📊",
             "RIE Financial Dashboard",
             """
-            Monitor RIE financial performance,
-            explore historical trends, compare
-            funding tranches and understand
-            White Space allocations.
+            Monitor RIE financial performance, explore
+            historical trends, compare funding tranches
+            and understand White Space allocations.
             """
         )
 
@@ -226,9 +439,9 @@ with tab1:
             "📚",
             "Document Repository",
             """
-            Organise and manage supporting
-            documents to improve accessibility
-            to institutional knowledge.
+            Organise and manage supporting documents
+            to improve accessibility to institutional
+            knowledge and reference materials.
             """
         )
 
@@ -238,9 +451,9 @@ with tab1:
             "🧠",
             "AI Search",
             """
-            Retrieve relevant information and
-            synthesise insights from financial
-            workbooks and supporting documents.
+            Retrieve relevant information and synthesise
+            insights from financial workbooks and
+            supporting documents.
             """
         )
 
@@ -248,17 +461,17 @@ with tab1:
             "🗄️",
             "RIE Financial Database",
             """
-            Maintain structured financial records
-            and update the dashboard through
-            validated periodic financial submissions.
+            Maintain structured financial records and
+            update the dashboard through validated
+            yearly and half-yearly financial submissions.
             """
         )
 
     st.divider()
 
-    # --------------------------------------------------------
-    # PROJECT OBJECTIVES
-    # --------------------------------------------------------
+    # ========================================================
+    # STRATEGIC OBJECTIVES
+    # ========================================================
 
     section_label("Strategic objectives")
 
@@ -270,9 +483,9 @@ with tab1:
             "01",
             "Centralise financial intelligence",
             """
-            Establish an accessible repository
-            of historical and current RIE
-            financial information.
+            Establish an accessible repository of
+            historical and current RIE financial
+            information.
             """
         ),
 
@@ -280,9 +493,8 @@ with tab1:
             "02",
             "Strengthen financial oversight",
             """
-            Improve visibility over financial
-            positions, funding utilisation and
-            White Space allocation.
+            Improve visibility over financial positions,
+            funding utilisation and White Space allocation.
             """
         ),
 
@@ -290,9 +502,9 @@ with tab1:
             "03",
             "Enable strategic comparisons",
             """
-            Facilitate meaningful comparisons
-            across RIE tranches, reporting
-            periods and funding domains.
+            Facilitate meaningful comparisons across
+            RIE tranches, reporting periods and
+            funding domains.
             """
         ),
 
@@ -300,9 +512,8 @@ with tab1:
             "04",
             "Improve knowledge accessibility",
             """
-            Make institutional information
-            easier to retrieve, understand
-            and synthesise.
+            Make institutional information easier
+            to retrieve, understand and synthesise.
             """
         ),
 
@@ -310,9 +521,9 @@ with tab1:
             "05",
             "Improve operational efficiency",
             """
-            Reduce repetitive manual work
-            associated with financial collation,
-            information retrieval and reporting.
+            Reduce repetitive manual work associated
+            with financial collation, information
+            retrieval and reporting.
             """
         ),
 
@@ -330,22 +541,17 @@ with tab1:
 
     for number, title, description in objectives:
 
-        with st.container(border=True):
-
-            left, right = st.columns([1, 12])
-
-            with left:
-                st.subheader(number)
-
-            with right:
-                st.markdown(f"**{title}**")
-                st.write(description)
+        objective_card(
+            number,
+            title,
+            description
+        )
 
     st.divider()
 
-    # --------------------------------------------------------
-    # TARGET USERS
-    # --------------------------------------------------------
+    # ========================================================
+    # ANALYTICAL WORKSPACES
+    # ========================================================
 
     section_label("Designed for different users")
 
@@ -364,14 +570,17 @@ with tab1:
             )
 
             st.markdown("""
-            Designed for users who require a
-            concise overview of financial
-            performance and strategic trends.
+            Designed for users who require a concise
+            overview of financial performance and
+            strategic trends.
 
-            - Key financial indicators.
+            **Key features**
+
+            - Financial KPI overview.
             - High-level financial trends.
             - Cross-tranche comparisons.
             - White Space allocation insights.
+            - Streamlined visualisations.
             """)
 
     with col2:
@@ -385,19 +594,22 @@ with tab1:
             )
 
             st.markdown("""
-            Designed for planning officers and
-            users who require more detailed
-            analytical information.
+            Designed for planning officers and users
+            who require more detailed analytical
+            information.
+
+            **Key features**
 
             - Detailed financial breakdowns.
             - DH and FI-level records.
+            - Underlying financial information.
             - Data quality information.
             - Financial data exports.
             """)
 
     st.caption("""
-    Both workspaces use the same underlying
-    financial data and calculation methodology.
+    Both workspaces use the same underlying financial
+    data and calculation methodology.
     """)
 
 
@@ -405,7 +617,7 @@ with tab1:
 # TAB 2 — GETTING STARTED
 # ============================================================
 
-with tab2:
+with tab_guide:
 
     section_label("Interactive user guide")
 
@@ -413,8 +625,12 @@ with tab2:
 
     st.markdown("""
     Select the task you wish to perform to view
-    the corresponding workflow.
+    the corresponding step-by-step workflow.
     """)
+
+    # ========================================================
+    # USER WORKFLOWS
+    # ========================================================
 
     workflows = {
 
@@ -422,7 +638,8 @@ with tab2:
 
             (
                 "Open the RIE Dashboard",
-                "Navigate to the financial dashboard."
+                "Navigate to the financial dashboard "
+                "using the application navigation."
             ),
 
             (
@@ -439,8 +656,8 @@ with tab2:
 
             (
                 "Explore financial trends",
-                "Select the relevant indicators "
-                "and historical reporting periods."
+                "Select the relevant indicators, "
+                "DHs and historical reporting periods."
             ),
 
             (
@@ -455,7 +672,8 @@ with tab2:
 
             (
                 "Open the benchmarking section",
-                "Navigate to the comparison workspace."
+                "Navigate to the comparison workspace "
+                "within the RIE Dashboard."
             ),
 
             (
@@ -488,13 +706,13 @@ with tab2:
 
             (
                 "Open White Space analytics",
-                "Navigate to the relevant dashboard "
-                "section."
+                "Navigate to the White Space section "
+                "within the RIE Dashboard."
             ),
 
             (
                 "Select the RIE tranche",
-                "Choose the tranche to analyse."
+                "Choose the tranche you wish to analyse."
             ),
 
             (
@@ -546,13 +764,14 @@ with tab2:
             (
                 "Confirm the submission",
                 "Save the new financial snapshot "
-                "or confirm replacement."
+                "or confirm replacement of an "
+                "existing reporting snapshot."
             ),
 
             (
                 "Review the updated dashboard",
-                "Return to the dashboard to access "
-                "the newly uploaded financial records."
+                "Return to the RIE Dashboard to "
+                "access the newly uploaded records."
             )
 
         ],
@@ -623,6 +842,39 @@ with tab2:
 
         ],
 
+        "Retrieve exact financial figures": [
+
+            (
+                "Open AI Search",
+                "Navigate to the AI Search workspace."
+            ),
+
+            (
+                "Access structured financial queries",
+                "Use the available financial query "
+                "controls for numerical information."
+            ),
+
+            (
+                "Select the financial scope",
+                "Choose the relevant tranche, "
+                "reporting period and DH."
+            ),
+
+            (
+                "Select the required indicator",
+                "Choose allocation, approved FI "
+                "funding, commitment or cashflow."
+            ),
+
+            (
+                "Review the financial results",
+                "Verify the figures against the "
+                "corresponding financial records."
+            )
+
+        ],
+
         "Export financial information": [
 
             (
@@ -653,46 +905,103 @@ with tab2:
 
     }
 
+    # ========================================================
+    # INTERACTIVE WORKFLOW SELECTOR
+    # ========================================================
+
     task = st.selectbox(
         "What would you like to do?",
         options=list(workflows.keys()),
         key="about_workflow_selector"
     )
 
+    selected_steps = workflows[task]
+
     st.divider()
 
-    st.subheader(task)
+    col_title, col_count = st.columns([5, 1])
 
-    steps = workflows[task]
+    with col_title:
 
-    st.caption(
-        f"{len(steps)} steps"
+        st.subheader(task)
+
+    with col_count:
+
+        st.caption(
+            f"{len(selected_steps)} steps"
+        )
+
+    # ========================================================
+    # OPTIONAL INTERACTIVE PROGRESS TRACKER
+    # ========================================================
+
+    track_progress = st.toggle(
+        "Enable step-by-step progress tracking",
+        value=False,
+        key="about_track_progress"
     )
 
-    for index, (title, description) in enumerate(
-        steps,
-        start=1
-    ):
+    if track_progress:
 
-        with st.container(border=True):
+        completed_steps = []
 
-            left, right = st.columns([1, 12])
+        for index, (title, description) in enumerate(
+            selected_steps,
+            start=1
+        ):
 
-            with left:
-                st.subheader(f"{index:02d}")
+            workflow_step(
+                index,
+                title,
+                description
+            )
 
-            with right:
+            completed = st.checkbox(
+                "Mark as completed",
+                key=f"about_step_{task}_{index}"
+            )
 
-                st.markdown(f"**{title}**")
+            completed_steps.append(completed)
 
-                st.write(description)
+        completed_count = sum(completed_steps)
+
+        progress = (
+            completed_count / len(selected_steps)
+        )
+
+        st.progress(
+            progress,
+            text=(
+                f"{completed_count} of "
+                f"{len(selected_steps)} steps completed"
+            )
+        )
+
+        if completed_count == len(selected_steps):
+
+            st.success(
+                "All steps completed."
+            )
+
+    else:
+
+        for index, (title, description) in enumerate(
+            selected_steps,
+            start=1
+        ):
+
+            workflow_step(
+                index,
+                title,
+                description
+            )
 
     st.divider()
 
-    st.info("""
+    st.caption("""
     For detailed explanations of financial definitions,
     calculation formulas, data processing and analytical
-    limitations, refer to the **Methodology** page.
+    limitations, refer to the Methodology page.
     """)
 
 
@@ -700,176 +1009,376 @@ with tab2:
 # TAB 3 — FREQUENTLY ASKED QUESTIONS
 # ============================================================
 
-with tab3:
+with tab_faq:
 
     section_label("Help and support")
 
     st.header("Frequently Asked Questions")
 
+    st.markdown("""
+    Find answers to common questions about using
+    Plans AI.
+    """)
+
+    # ========================================================
+    # FAQ DATABASE
+    # ========================================================
+
     faqs = [
 
-        (
-            "Do I need to modify the Python code "
-            "when uploading new financial data?",
+        {
+            "category": "Financial Dashboard",
 
+            "question":
+                "Can I compare RIE2025 with RIE2030?",
+
+            "answer": """
+                Yes. Use the cross-tranche benchmarking
+                workspace to compare equivalent reporting
+                stages or custom reporting periods.
             """
-            No. Supported financial workbooks can be
-            uploaded directly through the RIE Financial
-            Database.
+        },
 
-            Unrecognised workbook formats may require
-            manual mapping or further parser development.
+        {
+            "category": "Financial Dashboard",
+
+            "question":
+                "Can I analyse individual DHs over time?",
+
+            "answer": """
+                Yes. Both Financial Trends and White Space
+                Trends support individual and multiple
+                DH selections, subject to data availability.
             """
-        ),
+        },
 
-        (
-            "Can I compare RIE2025 with RIE2030?",
+        {
+            "category": "Financial Dashboard",
 
+            "question":
+                "What is the difference between "
+                "Executive and Analyst View?",
+
+            "answer": """
+                Executive View provides a streamlined
+                management overview.
+
+                Analyst View provides access to detailed
+                financial breakdowns, underlying records
+                and available data exports.
             """
-            Yes. Use the cross-tranche benchmarking
-            workspace to compare equivalent reporting
-            stages or custom reporting periods.
+        },
+
+        {
+            "category": "Financial Dashboard",
+
+            "question":
+                "Why are some financial figures "
+                "displayed as N/A?",
+
+            "answer": """
+                The relevant financial information may
+                be unavailable or insufficient for the
+                requested calculation.
+
+                Refer to the Methodology page for the
+                treatment of missing and partial data.
             """
-        ),
+        },
 
-        (
-            "Can I analyse individual DHs over time?",
+        {
+            "category": "Financial Dashboard",
 
+            "question":
+                "Can I download charts for "
+                "management presentations?",
+
+            "answer": """
+                Yes. Use the available Plotly chart
+                toolbar to export chart images.
+
+                Financial tables may also be downloaded
+                using the available CSV export controls.
             """
-            Yes. Both Financial Trends and White Space
-            Trends support individual and multiple
-            DH selections, subject to data availability.
+        },
+
+        {
+            "category": "Financial Database",
+
+            "question":
+                "Do I need to modify the Python code "
+                "when uploading new financial data?",
+
+            "answer": """
+                No. Supported financial workbooks can be
+                uploaded directly through the RIE
+                Financial Database.
+
+                Unrecognised workbook formats may
+                require manual mapping or further
+                parser development.
             """
-        ),
+        },
 
-        (
-            "What is the difference between "
-            "Executive and Analyst View?",
+        {
+            "category": "Financial Database",
 
+            "question":
+                "Can I replace an existing "
+                "financial submission?",
+
+            "answer": """
+                Yes. Upload the replacement workbook,
+                select the corresponding reporting
+                stage and confirm the replacement
+                after reviewing the extracted records.
             """
-            Executive View provides a streamlined
-            management overview.
+        },
 
-            Analyst View provides access to detailed
-            financial breakdowns, underlying records
-            and available data exports.
+        {
+            "category": "Financial Database",
+
+            "question":
+                "Can I upload multiple financial "
+                "workbooks at the same time?",
+
+            "answer": """
+                Yes. The financial database supports
+                individual Excel uploads, multiple
+                workbook uploads and supported ZIP
+                archives.
+
+                Review the extracted financial records
+                before confirming each submission.
             """
-        ),
+        },
 
-        (
-            "Does uploading a PDF or Word document "
-            "change the financial dashboard?",
+        {
+            "category": "Financial Database",
 
+            "question":
+                "Can I upload yearly and "
+                "half-yearly financial data?",
+
+            "answer": """
+                Yes. Financial submissions can be
+                organised by RIE tranche, tranche year
+                and half-year reporting stage.
             """
-            No. Supporting documents and structured
-            financial records are maintained in
-            separate repositories.
+        },
+
+        {
+            "category": "Document Repository",
+
+            "question":
+                "Does uploading a PDF or Word document "
+                "change the financial dashboard?",
+
+            "answer": """
+                No. Supporting documents and structured
+                financial records are maintained in
+                separate repositories.
+
+                Supporting document uploads do not
+                modify dashboard financial figures.
             """
-        ),
+        },
 
-        (
-            "Can I replace an existing financial submission?",
+        {
+            "category": "Document Repository",
 
+            "question":
+                "Where should I upload financial "
+                "Excel workbooks?",
+
+            "answer": """
+                Upload financial Excel workbooks through
+                the RIE Financial Database.
+
+                Use the Document Repository for
+                supporting PDF and Word documents.
             """
-            Yes. Upload the replacement workbook,
-            select the corresponding reporting stage
-            and confirm the replacement after reviewing
-            the extracted records.
+        },
+
+        {
+            "category": "AI Search",
+
+            "question":
+                "Can AI Search retrieve information "
+                "from financial Excel workbooks?",
+
+            "answer": """
+                Yes. AI Search can retrieve information
+                from supported financial workbooks
+                stored in the financial database,
+                as well as supporting documents.
             """
-        ),
+        },
 
-        (
-            "Why are some financial figures displayed as N/A?",
+        {
+            "category": "AI Search",
 
+            "question":
+                "Are AI-generated answers authoritative?",
+
+            "answer": """
+                No. AI-generated answers are intended
+                to support information retrieval
+                and analysis.
+
+                Important findings should be verified
+                against official source records.
             """
-            The relevant financial information may
-            be unavailable or insufficient for the
-            requested calculation.
+        },
 
-            Refer to the Methodology page for the
-            treatment of missing and partial data.
+        {
+            "category": "AI Search",
+
+            "question":
+                "How should I retrieve exact "
+                "financial amounts?",
+
+            "answer": """
+                Use the structured financial query
+                controls or the RIE Dashboard for
+                exact numerical information.
+
+                Verify important figures against
+                the corresponding source workbook.
             """
-        ),
+        },
 
-        (
-            "Can I download charts for management presentations?",
+        {
+            "category": "General",
 
+            "question":
+                "Where can I find financial definitions "
+                "and calculation formulas?",
+
+            "answer": """
+                Refer to the Methodology page for
+                financial definitions, calculation
+                methods, White Space accounting,
+                data processing, validation and
+                analytical limitations.
             """
-            Yes. Use the available Plotly chart
-            toolbar to export chart images.
+        },
 
-            Financial tables may also be downloaded
-            using the available CSV export controls.
+        {
+            "category": "General",
+
+            "question":
+                "Where can I find information about "
+                "data security and governance?",
+
+            "answer": """
+                Refer to the Data Governance section
+                of the Methodology page for information
+                on responsible use, confidentiality
+                and analytical limitations.
             """
-        ),
-
-        (
-            "Are AI-generated answers authoritative?",
-
-            """
-            No. AI-generated answers are intended
-            to support information retrieval and
-            analysis.
-
-            Important findings should be verified
-            against official source records.
-            """
-        ),
-
-        (
-            "Where can I find financial definitions "
-            "and calculation formulas?",
-
-            """
-            Refer to the Methodology page for
-            financial definitions, calculation methods,
-            White Space accounting, data processing,
-            validation and analytical limitations.
-            """
-        )
+        }
 
     ]
 
-    faq_search = st.text_input(
-        "Search frequently asked questions",
-        placeholder="Search by keyword...",
-        key="about_faq_search"
-    )
+    # ========================================================
+    # FAQ SEARCH AND CATEGORY FILTER
+    # ========================================================
+
+    categories = [
+
+        "All Categories",
+        "Financial Dashboard",
+        "Financial Database",
+        "Document Repository",
+        "AI Search",
+        "General"
+
+    ]
+
+    search_col, category_col = st.columns([2, 1])
+
+    with search_col:
+
+        faq_search = st.text_input(
+            "Search FAQs",
+            placeholder=(
+                "Search for a question or keyword..."
+            ),
+            key="about_faq_search"
+        )
+
+    with category_col:
+
+        faq_category = st.selectbox(
+            "Category",
+            options=categories,
+            key="about_faq_category"
+        )
 
     search_term = faq_search.strip().lower()
 
-    filtered_faqs = [
+    filtered_faqs = []
 
-        (question, answer)
+    for faq in faqs:
 
-        for question, answer in faqs
+        category_match = (
 
-        if not search_term
+            faq_category == "All Categories"
 
-        or search_term in question.lower()
+            or faq["category"] == faq_category
 
-        or search_term in answer.lower()
+        )
 
-    ]
+        searchable_text = (
+
+            faq["question"]
+            + " "
+            + faq["answer"]
+            + " "
+            + faq["category"]
+
+        ).lower()
+
+        search_match = (
+
+            not search_term
+
+            or search_term in searchable_text
+
+        )
+
+        if category_match and search_match:
+
+            filtered_faqs.append(faq)
+
+    # ========================================================
+    # FAQ RESULTS
+    # ========================================================
 
     st.caption(
-        f"{len(filtered_faqs)} of {len(faqs)} questions"
+        f"Showing {len(filtered_faqs)} "
+        f"of {len(faqs)} questions"
     )
 
     if not filtered_faqs:
 
-        st.info(
-            "No matching questions found. "
-            "Try another keyword."
-        )
+        st.info("""
+        No matching questions found.
+
+        Try another keyword or select a different
+        category.
+        """)
 
     else:
 
-        for question, answer in filtered_faqs:
+        for faq in filtered_faqs:
 
-            with st.expander(question):
+            with st.expander(faq["question"]):
 
-                st.markdown(answer)
+                st.caption(faq["category"])
+
+                st.markdown(faq["answer"])
 
 
 # ============================================================
@@ -880,23 +1389,32 @@ st.divider()
 
 with st.container(border=True):
 
-    st.subheader("📖 Understanding the Methodology")
+    col_icon, col_content = st.columns([1, 12])
 
-    st.markdown("""
-    The **Methodology** page is the dedicated reference
-    for understanding how PAI processes financial
-    information and generates analytical outputs.
+    with col_icon:
 
-    It covers financial definitions, calculation
-    methods, White Space accounting, cross-tranche
-    benchmarking, data processing, AI retrieval,
-    validation and data governance.
-    """)
+        st.markdown("## 📖")
 
-    st.caption(
-        "Access the Methodology page through "
-        "the application navigation."
-    )
+    with col_content:
+
+        st.subheader("Understanding the Methodology")
+
+        st.markdown("""
+        The **Methodology** page is the dedicated
+        reference for understanding how Plans AI
+        processes financial information and
+        generates analytical outputs.
+
+        Refer to it for financial definitions,
+        calculation methods, White Space accounting,
+        technical architecture, AI retrieval,
+        data validation and governance.
+        """)
+
+        st.caption(
+            "Access the Methodology page through "
+            "the application navigation."
+        )
 
 
 # ============================================================
@@ -905,24 +1423,18 @@ with st.container(border=True):
 
 st.divider()
 
-st.markdown("""
-<div style="
-    text-align:center;
-    padding:24px;
-    opacity:0.75;
-    font-size:13px;
-    line-height:1.8;
-">
+st.html(f"""
+<div class="pai-footer">
 
     <strong>Plans AI (PAI)</strong>
 
     <br>
 
-    Strategic Planning & Financial Intelligence
+    Strategic Planning &amp; Financial Intelligence
 
     <br>
 
-    Version 6.0
+    Version {APP_VERSION}
 
     <br><br>
 
@@ -930,4 +1442,4 @@ st.markdown("""
     Evidence-Informed Decision Support
 
 </div>
-""", unsafe_allow_html=True)
+""")
